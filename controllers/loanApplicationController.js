@@ -572,18 +572,22 @@ const getAvailableLoanProducts = async (req, res) => {
     if (resolvedMemberId || (user && user._id)) {
       const customerFilter = buildCustomerQuery(user, resolvedMemberId);
       const activePending = await LoanApplication.findOne({
-        ...customerFilter,
-        status: {
-          $in: [
-            'Submitted',
-            'Pending District Verification',
-            'Under Verification',
-            'On Hold',
-            'Forwarded to Super Admin',
-            'Pending Final Approval',
-            'Approved',
-          ],
-        },
+        $and: [
+          customerFilter,
+          {
+            status: {
+              $in: [
+                'Submitted',
+                'Pending District Verification',
+                'Under Verification',
+                'On Hold',
+                'Forwarded to Super Admin',
+                'Pending Final Approval',
+                'Approved',
+              ],
+            },
+          },
+        ],
       });
       if (activePending) {
         hasActivePending = true;
@@ -751,8 +755,10 @@ const applyForLoan = async (req, res) => {
 
     const customerFilter = buildCustomerQuery(user, resolvedMemberId);
     const existingActive = await LoanApplication.findOne({
-      ...customerFilter,
-      status: { $in: activeStatuses },
+      $and: [
+        customerFilter,
+        { status: { $in: activeStatuses } },
+      ],
     });
 
     if (existingActive) {
@@ -1037,12 +1043,16 @@ const getEmiSchedule = async (req, res) => {
     const resolvedMemberId = member?.memberId || user.memberId || application?.memberId;
     const customerFilter = buildCustomerQuery(user, resolvedMemberId);
 
-    // Check for disbursed loans strictly
+    // Check for disbursed loans strictly for this authenticated customer
     const disbursedLoan = await LoanApplication.findOne({
-      ...customerFilter,
-      $or: [
-        { 'disbursement.isDisbursed': true },
-        { status: { $in: ['Active', 'Disbursed', 'Closed'] } },
+      $and: [
+        customerFilter,
+        {
+          $or: [
+            { 'disbursement.isDisbursed': true },
+            { status: { $in: ['Active', 'Disbursed', 'Closed'] } },
+          ],
+        },
       ],
     }).sort({ 'disbursement.disbursedAt': -1 });
 
@@ -1260,13 +1270,17 @@ const getCustomerActiveLoans = async (req, res) => {
     const resolvedMemberId = member?.memberId || user.memberId || application?.memberId;
     const customerFilter = buildCustomerQuery(user, resolvedMemberId);
 
-    // Strictly disbursed loans: disbursement.isDisbursed === true or status === 'Active'
+    // Strictly disbursed loans for this authenticated customer only
     const activeLoans = await LoanApplication.find({
-      ...customerFilter,
-      $or: [
-        { 'disbursement.isDisbursed': true },
-        { status: 'Active' },
-        { status: 'Disbursed' },
+      $and: [
+        customerFilter,
+        {
+          $or: [
+            { 'disbursement.isDisbursed': true },
+            { status: 'Active' },
+            { status: 'Disbursed' },
+          ],
+        },
       ],
     }).sort({ 'disbursement.disbursedAt': -1, updatedAt: -1 });
 
@@ -1332,10 +1346,14 @@ const getCustomerRepayments = async (req, res) => {
     const customerFilter = buildCustomerQuery(user, resolvedMemberId);
 
     const disbursedLoans = await LoanApplication.find({
-      ...customerFilter,
-      $or: [
-        { 'disbursement.isDisbursed': true },
-        { status: { $in: ['Active', 'Disbursed', 'Closed'] } },
+      $and: [
+        customerFilter,
+        {
+          $or: [
+            { 'disbursement.isDisbursed': true },
+            { status: { $in: ['Active', 'Disbursed', 'Closed'] } },
+          ],
+        },
       ],
     });
 

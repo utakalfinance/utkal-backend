@@ -42,7 +42,15 @@ const formatMemberRecord = (memberDoc) => {
   const applicantName = m.name || (nameParts.length > 0 ? nameParts.join(' ') : 'Valued Member');
 
   const memberId = m.memberId || 'NUF-M-0001';
-  const membershipStatus = (m.status || 'active').toLowerCase() === 'inactive' ? 'Inactive' : 'Active';
+  const rawStatus = (m.status || 'active').toLowerCase();
+  const membershipStatus =
+    rawStatus === 'inactive'
+      ? 'Inactive'
+      : rawStatus === 'suspended'
+      ? 'Suspended'
+      : rawStatus === 'pending'
+      ? 'Pending'
+      : 'Active';
 
   // Build documents list
   const documentsList = [];
@@ -222,7 +230,19 @@ const getMembers = async (req, res) => {
       }
     }
 
-    // 1b. Sync rejected applications so their Member records are marked suspended
+    // 1b. Restore any approved application's Member doc that was previously marked suspended/pending
+    const approvedAppIds = approvedApps.map((a) => a._id);
+    if (approvedAppIds.length > 0) {
+      await Member.updateMany(
+        {
+          applicationId: { $in: approvedAppIds },
+          status: { $in: ['suspended', 'pending'] },
+        },
+        { $set: { status: 'active' } }
+      );
+    }
+
+    // 1c. Sync rejected applications so their Member records are marked suspended
     const rejectedApps = await Application.find({ status: 'rejected' }, '_id memberId').lean();
     if (rejectedApps.length > 0) {
       const rejectedAppIds = rejectedApps.map((a) => a._id);
@@ -231,7 +251,7 @@ const getMembers = async (req, res) => {
         {
           $or: [
             { applicationId: { $in: rejectedAppIds } },
-            { memberId: { $in: rejectedMemberIds } },
+            ...(rejectedMemberIds.length > 0 ? [{ memberId: { $in: rejectedMemberIds } }] : []),
           ],
           status: { $ne: 'suspended' },
         },
@@ -287,8 +307,10 @@ const getMembers = async (req, res) => {
       console.warn('Note: Could not sync associate vs regular roles in MongoDB:', syncErr.message);
     }
 
-    // 2. Fetch directly from the real Member collection in MongoDB with lean()
-    const membersFromDb = await Member.find().sort({ createdAt: -1 }).lean();
+    // 2. Fetch strictly Member records linked to approved applications so counts match Applications page
+    const membersFromDb = await Member.find({ applicationId: { $in: approvedAppIds } })
+      .sort({ createdAt: -1 })
+      .lean();
     const membersList = membersFromDb.map(formatMemberRecord);
 
     return res.status(200).json({
