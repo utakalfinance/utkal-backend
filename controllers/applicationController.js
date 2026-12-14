@@ -251,7 +251,7 @@ const createApplication = async (req, res) => {
         gender: personal.gender || '',
         maritalStatus: personal.maritalStatus || '',
         education: personal.education || '',
-        religion: personal.religion || 'Hinduism',
+        religion: personal.religion || '',
         category: personal.category || '',
         occupation: personal.occupation || '',
       },
@@ -577,7 +577,6 @@ const updateApplicationStatus = async (req, res) => {
             $or: [
               { applicationId: application._id },
               ...(application.memberId ? [{ memberId: application.memberId }] : []),
-              { email },
             ],
           },
           {
@@ -650,13 +649,12 @@ const updateApplicationStatus = async (req, res) => {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(tempPassword, salt);
 
-      // 4. Atomically Create or Update User Account in 'users' collection using findOneAndUpdate
+      // 4. Atomically Create or Update User Account in 'users' collection strictly keyed by applicationId / memberId
       const updatedUser = await User.findOneAndUpdate(
         {
           $or: [
             { applicationId: application._id },
             ...(application.memberId ? [{ memberId: application.memberId }] : []),
-            { email },
           ],
         },
         {
@@ -876,25 +874,23 @@ const updateApplicationStatus = async (req, res) => {
 
       const applicantEmail = (application.contactDetails?.email || application.email || '').toLowerCase().trim();
 
-      // Deactivate any existing User accounts linked to this application and mark approvalStatus as rejected
+      // Deactivate any existing User accounts linked strictly to this application
       await User.updateMany(
         {
           $or: [
             { applicationId: application._id },
             ...(application.memberId ? [{ memberId: application.memberId }] : []),
-            ...(applicantEmail ? [{ email: applicantEmail }] : []),
           ],
         },
         { $set: { status: 'inactive', approvalStatus: 'rejected' } }
       );
 
-      // Deactivate/suspend any Member records linked to this application
+      // Deactivate/suspend any Member records linked strictly to this application
       await Member.updateMany(
         {
           $or: [
             { applicationId: application._id },
             ...(application.memberId ? [{ memberId: application.memberId }] : []),
-            ...(applicantEmail ? [{ email: applicantEmail }] : []),
           ],
         },
         { $set: { status: 'suspended' } }
@@ -1221,10 +1217,9 @@ const updateApplication = async (req, res) => {
             $or: [
               { applicationId: application._id },
               ...(application.memberId ? [{ memberId: application.memberId }] : []),
-              ...(applicantEmail ? [{ email: applicantEmail }] : []),
             ],
           },
-          { $set: { status: 'inactive' } }
+          { $set: { status: 'inactive', approvalStatus: 'rejected' } }
         );
 
         await Member.updateMany(
@@ -1232,7 +1227,6 @@ const updateApplication = async (req, res) => {
             $or: [
               { applicationId: application._id },
               ...(application.memberId ? [{ memberId: application.memberId }] : []),
-              ...(applicantEmail ? [{ email: applicantEmail }] : []),
             ],
           },
           { $set: { status: 'suspended' } }
