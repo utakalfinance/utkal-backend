@@ -291,6 +291,7 @@ const createApplication = async (req, res) => {
         membershipType: account.membershipType || 'Associate Member',
         membershipAmount: account.membershipAmount || '200',
         preferredCommunication: account.preferredCommunication || 'Both',
+        branch: account.assignedBranch || account.branch || '',
         numberOfShares: Number(shares.numberOfShares) || 10,
         shareValue: Number(shares.shareValue) || 10,
         processingFee: Number(shares.processingFee) || 100,
