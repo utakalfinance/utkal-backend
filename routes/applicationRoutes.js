@@ -9,6 +9,8 @@ const {
   getApplicationDocuments,
   uploadDocuments,
   resendMemberCredentials,
+  resendMembershipCertificate,
+  getMembershipCertificatePdf,
   serveDocumentFile,
   deleteApplication,
 } = require('../controllers/applicationController');
@@ -40,6 +42,12 @@ router.patch('/:id/status', updateApplicationStatus);
 
 // POST /api/applications/:id/resend-credentials - Resend member credentials email
 router.post('/:id/resend-credentials', resendMemberCredentials);
+
+// GET /api/applications/:id/membership-certificate - Preview/Print or Download Membership Certificate PDF
+router.get('/:id/membership-certificate', getMembershipCertificatePdf);
+
+// POST /api/applications/:id/resend-certificate - Resend membership certificate email
+router.post('/:id/resend-certificate', resendMembershipCertificate);
 
 module.exports = router;
 

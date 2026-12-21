@@ -9,7 +9,8 @@ const Member = require('../models/Member');
 const Payment = require('../models/Payment');
 const Referral = require('../models/Referral');
 const { generateTempPassword } = require('../utils/generatePassword');
-const { sendCredentialsEmail } = require('../utils/sendEmail');
+const { generateMembershipCertificatePdf } = require('../utils/membershipCertificatePdf');
+const { sendCredentialsEmail, sendMembershipCertificateEmail } = require('../utils/sendEmail');
 const { generateMemberId } = require('../utils/memberIdGenerator');
 const { generatePaymentId } = require('../utils/paymentIdGenerator');
 
@@ -254,6 +255,7 @@ const createApplication = async (req, res) => {
         religion: personal.religion || '',
         category: personal.category || '',
         occupation: personal.occupation || '',
+        pan: (personal.pan || personal.panNumber || formData.pan || formData.panNumber || '').trim().toUpperCase(),
       },
       contactDetails: {
         mobile: mobile,
@@ -689,6 +691,7 @@ const updateApplicationStatus = async (req, res) => {
       application.approvalStatus = 'approved';
       application.reviewedAt = new Date();
       application.credentialsEmailStatus = 'pending';
+      application.certificateEmailStatus = 'pending';
       if (!application.membershipDetails) application.membershipDetails = {};
       application.membershipDetails.membershipType = targetMembershipType;
       await application.save();
@@ -717,6 +720,7 @@ const updateApplicationStatus = async (req, res) => {
               status: 'active',
               joiningDate: application.reviewedAt || new Date(),
               credentialsEmailStatus: 'pending',
+              certificateEmailStatus: 'pending',
               personalDetails: application.personalDetails || {},
               contactDetails: application.contactDetails || {},
               addressDetails: application.addressDetails || {},
@@ -808,11 +812,14 @@ const updateApplicationStatus = async (req, res) => {
         console.error('Notice on referral conversion:', refConvErr.message);
       }
 
-      // 8. Dispatch Credentials Email via Nodemailer ASYNCHRONOUSLY in the background
+      // 8. Dispatch Credentials Email and separate Membership Certificate Email via Nodemailer ASYNCHRONOUSLY in the background
       // This ensures the Admin Dashboard gets an immediate response (<300ms) without waiting for SMTP network handshake.
       const appIdString = application.applicationId || application._id.toString();
       const targetAppId = application._id;
       const targetEmail = email.toLowerCase().trim();
+      const certificateIssueDate = application.reviewedAt || new Date();
+      const appSnapshot = application.toObject ? application.toObject() : application;
+      const memberSnapshot = savedMember && savedMember.toObject ? savedMember.toObject() : (savedMember || {});
 
       setImmediate(async () => {
         try {
@@ -833,6 +840,29 @@ const updateApplicationStatus = async (req, res) => {
           console.error(`[Email Dispatch] Background email failed for ${memberId}:`, mailErr.message);
           await Application.updateOne({ _id: targetAppId }, { $set: { credentialsEmailStatus: 'failed' } }).catch(() => {});
           await Member.updateOne({ applicationId: targetAppId }, { $set: { credentialsEmailStatus: 'failed' } }).catch(() => {});
+        }
+      });
+
+      setImmediate(async () => {
+        try {
+          console.log(`[Certificate Email] Triggering separate membership certificate email for ${memberId} (${targetEmail})...`);
+          const certResult = await sendMembershipCertificateEmail({
+            email: targetEmail,
+            name,
+            memberId,
+            application: appSnapshot,
+            member: memberSnapshot,
+            issueDate: certificateIssueDate,
+          });
+
+          const certStatus = certResult && certResult.success === true ? 'sent' : 'failed';
+          await Application.updateOne({ _id: targetAppId }, { $set: { certificateEmailStatus: certStatus } }).catch(() => {});
+          await Member.updateOne({ applicationId: targetAppId }, { $set: { certificateEmailStatus: certStatus } }).catch(() => {});
+          console.log(`[Certificate Email] Status for member ${memberId}: ${certStatus}`);
+        } catch (certErr) {
+          console.error(`[Certificate Email] Background certificate email failed for ${memberId}:`, certErr.message);
+          await Application.updateOne({ _id: targetAppId }, { $set: { certificateEmailStatus: 'failed' } }).catch(() => {});
+          await Member.updateOne({ applicationId: targetAppId }, { $set: { certificateEmailStatus: 'failed' } }).catch(() => {});
         }
       });
 
@@ -860,6 +890,7 @@ const updateApplicationStatus = async (req, res) => {
         payment: savedPayment,
         emailSent: true,
         credentialsEmailStatus: application.credentialsEmailStatus || 'pending',
+        certificateEmailStatus: application.certificateEmailStatus || 'pending',
         application,
         user: updatedUser,
         member: memberResponse,
@@ -1122,6 +1153,10 @@ const updateApplication = async (req, res) => {
         updatedDocs.idProofType = docPayload.idProofType;
         application.idProofType = docPayload.idProofType;
       }
+      if (docPayload.idProofNumber !== undefined) {
+        updatedDocs.idProofNumber = String(docPayload.idProofNumber || '').trim();
+        application.idProofNumber = updatedDocs.idProofNumber;
+      }
       if (addressProof !== undefined) {
         updatedDocs.addressProofUrl = addressProof;
         updatedDocs.addressProof = addressProof;
@@ -1132,6 +1167,10 @@ const updateApplication = async (req, res) => {
       if (docPayload.addressProofType) {
         updatedDocs.addressProofType = docPayload.addressProofType;
         application.addressProofType = docPayload.addressProofType;
+      }
+      if (docPayload.addressProofNumber !== undefined) {
+        updatedDocs.addressProofNumber = String(docPayload.addressProofNumber || '').trim();
+        application.addressProofNumber = updatedDocs.addressProofNumber;
       }
       if (photo !== undefined) {
         updatedDocs.photoUrl = photo;
@@ -1753,6 +1792,221 @@ const resendMemberCredentials = async (req, res) => {
 };
 
 /**
+ * Shared helper to resolve Application and/or Member by Mongo _id, applicationId, or memberId.
+ */
+const findApplicationAndMemberById = async (id) => {
+  let application = null;
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    application = await Application.findById(id);
+  }
+  if (!application) {
+    application = await Application.findOne({
+      $or: [{ applicationId: id }, { memberId: id }],
+    });
+  }
+
+  let member = null;
+  if (application) {
+    member = await Member.findOne({
+      $or: [
+        { applicationId: application._id },
+        ...(application.memberId ? [{ memberId: application.memberId }] : []),
+      ],
+    });
+  } else {
+    member = await Member.findOne({
+      $or: [
+        ...(mongoose.Types.ObjectId.isValid(id) ? [{ _id: id }] : []),
+        { memberId: id },
+        { applicationRefId: id },
+      ],
+    });
+    if (member && member.applicationId) {
+      application = await Application.findById(member.applicationId);
+    }
+  }
+
+  return { application, member };
+};
+
+/**
+ * @desc    Generate and stream Membership Certificate PDF for inline preview/print or download
+ * @route   GET /api/applications/:id/membership-certificate?download=1
+ * @access  Admin
+ */
+const getMembershipCertificatePdf = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+
+    const { application, member } = await findApplicationAndMemberById(id);
+
+    if (!application && !member) {
+      return res.status(404).json({
+        success: false,
+        message: 'Application or member record not found',
+      });
+    }
+
+    const memberId = application?.memberId || member?.memberId;
+    if ((application && application.status !== 'approved') || !memberId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Membership certificate is only available for approved members with a Member ID.',
+      });
+    }
+
+    const appObj = application ? (application.toObject ? application.toObject() : application) : {};
+    const memberObj = member ? (member.toObject ? member.toObject() : member) : {};
+    const p = memberObj.personalDetails || appObj.personalDetails || {};
+    const nameParts = [p.title, p.firstName, p.middleName, p.lastName].filter(Boolean);
+    const name = nameParts.length > 0 ? nameParts.join(' ') : memberObj.name || appObj.applicantName || 'Member';
+
+    const { buffer, fileName } = await generateMembershipCertificatePdf({
+      application: appObj,
+      member: memberObj,
+      memberId,
+      name,
+      issueDate: appObj.reviewedAt || memberObj.joiningDate || new Date(),
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename="${fileName}"`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', buffer.length);
+    return res.status(200).send(buffer);
+  } catch (error) {
+    console.error('Error generating membership certificate PDF:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to generate membership certificate PDF',
+    });
+  }
+};
+
+/**
+ * @desc    Resend membership certificate email for an approved application/member
+ * @route   POST /api/applications/:id/resend-certificate
+ * @access  Admin
+ */
+const resendMembershipCertificate = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const { application, member } = await findApplicationAndMemberById(id);
+
+    if (!application && !member) {
+      return res.status(404).json({
+        success: false,
+        message: 'Application or member record not found',
+      });
+    }
+
+    const memberId = application?.memberId || member?.memberId;
+    if ((application && application.status !== 'approved') || !memberId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot resend certificate. Application is not approved yet or has no member ID assigned.',
+      });
+    }
+
+    const email = (
+      application?.contactDetails?.email ||
+      member?.email ||
+      application?.email ||
+      ''
+    ).trim();
+
+    if (!email) {
+      if (application) {
+        application.certificateEmailStatus = 'failed';
+        await application.save();
+      }
+      if (member) {
+        member.certificateEmailStatus = 'failed';
+        await member.save();
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Member has no registered contact email.',
+      });
+    }
+
+    const appObj = application ? (application.toObject ? application.toObject() : application) : {};
+    const memberObj = member ? (member.toObject ? member.toObject() : member) : {};
+    const p = memberObj.personalDetails || appObj.personalDetails || {};
+    const nameParts = [p.title, p.firstName, p.middleName, p.lastName].filter(Boolean);
+    const name = nameParts.length > 0 ? nameParts.join(' ') : memberObj.name || appObj.applicantName || 'Member';
+    const appIdStr = appObj.applicationId || memberObj.applicationRefId || (appObj._id ? appObj._id.toString() : id);
+
+    console.log(`Resending membership certificate email for Member: ${memberId} (${appIdStr})`);
+
+    let emailSent = false;
+    let emailError = null;
+    let certificateNo = `MC-${memberId}`;
+    try {
+      const certResult = await sendMembershipCertificateEmail({
+        email,
+        name,
+        memberId,
+        application: appObj,
+        member: memberObj,
+        issueDate: appObj.reviewedAt || memberObj.joiningDate || new Date(),
+      });
+
+      emailSent = certResult.success === true;
+      if (certResult.certificateNo) certificateNo = certResult.certificateNo;
+      if (!emailSent && certResult.error) {
+        emailError = certResult.error;
+      }
+    } catch (mailErr) {
+      console.error(`Membership certificate email failed: ${mailErr.message}`);
+      emailError = mailErr.message;
+    }
+
+    const certStatus = emailSent ? 'sent' : 'failed';
+    if (application) {
+      application.certificateEmailStatus = certStatus;
+      await application.save().catch(() => {});
+    }
+    if (member) {
+      member.certificateEmailStatus = certStatus;
+      await member.save().catch(() => {});
+    }
+
+    if (!emailSent) {
+      return res.status(500).json({
+        success: false,
+        message: `Failed to dispatch certificate email: ${emailError || 'SMTP Error'}`,
+        applicationId: appIdStr,
+        memberId,
+        certificateNo,
+        certificateEmailStatus: 'failed',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Membership certificate email resent successfully to ${email}`,
+      applicationId: appIdStr,
+      memberId,
+      certificateNo,
+      emailSent: true,
+      certificateEmailStatus: 'sent',
+    });
+  } catch (error) {
+    console.error('Error resending membership certificate:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to resend membership certificate',
+    });
+  }
+};
+
+/**
  * @desc    Serve document file directly through API (bypasses web server static rewrite issues)
  * @route   GET /api/applications/files/:filename
  * @access  Public
@@ -1934,6 +2188,8 @@ module.exports = {
   getApplicationDocuments,
   uploadDocuments,
   resendMemberCredentials,
+  resendMembershipCertificate,
+  getMembershipCertificatePdf,
   serveDocumentFile,
   deleteApplication,
 };

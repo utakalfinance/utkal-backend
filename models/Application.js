@@ -177,6 +177,11 @@ const applicationSchema = new mongoose.Schema(
         default: 'pending',
         trim: true,
       },
+      certificateEmailStatus: {
+        type: String,
+        default: 'pending',
+        trim: true,
+      },
     },
     {
       timestamps: true,

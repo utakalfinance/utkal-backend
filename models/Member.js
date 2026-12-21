@@ -85,6 +85,11 @@ const memberSchema = new mongoose.Schema(
       default: 'pending',
       trim: true,
     },
+    certificateEmailStatus: {
+      type: String,
+      default: 'pending',
+      trim: true,
+    },
     personalDetails: {
       title: { type: String, trim: true },
       firstName: { type: String, trim: true },

@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
+const { generateMembershipCertificatePdf } = require('./membershipCertificatePdf');
 
 /**
  * Creates Nodemailer Transporter based on centralized environment variables
@@ -478,7 +479,283 @@ New Utkal Finance Ltd.
   }
 };
 
+/**
+ * Send separate Membership Certificate email with the 2-page PDF attached.
+ * @param {Object} options
+ * @param {string} options.email - Member email address
+ * @param {string} options.name - Member full name
+ * @param {string} options.memberId - Unique Member ID (e.g. NUF-M-0002)
+ * @param {Object} options.application - Application document / plain object
+ * @param {Object} options.member - Member document / plain object
+ * @param {Date|string} [options.issueDate] - Certificate issue date
+ * @returns {Promise<{success: boolean, messageId?: string, certificateNo?: string, error?: string}>}
+ */
+const sendMembershipCertificateEmail = async ({
+  email,
+  name,
+  memberId,
+  application = {},
+  member = {},
+  issueDate,
+}) => {
+  const recipientEmail = (email || '').trim();
+
+  if (!recipientEmail) {
+    const errorMsg = 'Recipient email is missing. Cannot dispatch membership certificate email.';
+    console.error(`Membership certificate email failed: ${errorMsg}`);
+    return { success: false, error: errorMsg };
+  }
+
+  const transporter = createTransporter();
+
+  if (!transporter) {
+    const errorMsg = 'Email service is not configured. Missing EMAIL_USER or EMAIL_PASSWORD in .env';
+    console.error(`Membership certificate email failed: ${errorMsg}`);
+    return { success: false, error: errorMsg };
+  }
+
+  let certificate;
+  try {
+    certificate = await generateMembershipCertificatePdf({
+      application,
+      member,
+      memberId,
+      name,
+      issueDate,
+    });
+  } catch (pdfErr) {
+    console.error(`Membership certificate PDF generation failed for ${memberId}: ${pdfErr.message}`);
+    return { success: false, error: pdfErr.message };
+  }
+
+  const { buffer, fileName, certificateNo, data } = certificate;
+  const fromAddress = env.EMAIL.FROM;
+  const emailSubject = `New Utkal Finance - Membership Certificate (${certificateNo})`;
+
+  console.log(`Sending membership certificate email (${certificateNo}) to: ${recipientEmail}`);
+
+  const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${emailSubject}</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f4f6f9;
+      margin: 0;
+      padding: 20px;
+      color: #1e293b;
+    }
+    .email-container {
+      max-width: 600px;
+      margin: 0 auto;
+      background-color: #ffffff;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      border: 1px solid #e2e8f0;
+    }
+    .header {
+      background: linear-gradient(135deg, #081c48 0%, #004085 100%);
+      padding: 30px;
+      text-align: center;
+      color: #ffffff;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+    }
+    .header p {
+      margin: 6px 0 0 0;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: #e5c07b;
+    }
+    .content {
+      padding: 30px;
+    }
+    .greeting {
+      font-size: 16px;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 12px;
+    }
+    .message {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #475569;
+      margin-bottom: 22px;
+    }
+    .details-card {
+      background-color: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #b6862c;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 22px;
+    }
+    .detail-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px dashed #e2e8f0;
+      font-size: 13px;
+    }
+    .detail-row:last-child {
+      border-bottom: none;
+    }
+    .detail-label {
+      color: #64748b;
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 11px;
+      letter-spacing: 0.5px;
+    }
+    .detail-value {
+      font-weight: 800;
+      color: #081c48;
+      font-family: Consolas, Monaco, monospace;
+    }
+    .notice {
+      background-color: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 14px;
+      font-size: 12px;
+      color: #1e40af;
+      line-height: 1.5;
+      margin-bottom: 22px;
+    }
+    .footer {
+      background-color: #f8fafc;
+      padding: 20px 30px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 12px;
+      color: #64748b;
+      text-align: center;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="email-container">
+    <div class="header">
+      <h1>NEWUTKAL FINANCE LIMITED</h1>
+      <p>Official Membership Certificate</p>
+    </div>
+
+    <div class="content">
+      <div class="greeting">Dear ${data.fullName},</div>
+
+      <p class="message">
+        Welcome to <strong>Newutkal Finance Limited</strong>. Please find attached your official <strong>Membership Certificate</strong> (including the Schedule of Membership Benefit Descriptions and Member Guidelines) as a PDF document.
+      </p>
+
+      <div class="details-card">
+        <div class="detail-row">
+          <span class="detail-label">Certificate No.</span>
+          <span class="detail-value">${certificateNo}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Membership / Folio No.</span>
+          <span class="detail-value">${data.memberId}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Date of Issue</span>
+          <span class="detail-value">${data.issueDate}</span>
+        </div>
+        <div class="detail-row">
+          <span class="detail-label">Membership Fee Paid</span>
+          <span class="detail-value">Rs. ${data.amountFormatted}</span>
+        </div>
+      </div>
+
+      <div class="notice">
+        <strong>Attachment:</strong> ${fileName}<br>
+        Please keep this certificate safely for your records. For address updates, nominee registration, or duplicate certificate requests, contact your Home Branch or email <a href="mailto:info@newutkalfinance.com" style="color: #1e40af;">info@newutkalfinance.com</a> quoting your Membership / Folio No.
+      </div>
+
+      <p class="message" style="margin-bottom: 0;">
+        Regards,<br>
+        <strong>Newutkal Finance Limited</strong><br>
+        <span style="font-size: 12px; color: #64748b;">Member Operations & Compliance Department</span>
+      </p>
+    </div>
+
+    <div class="footer">
+      Reg. No.: U64199OD2026PLC054968 | Plot No\u2014N-5/172, IRC Village, Nayapalli, Bhubaneswar, Odisha, 751015<br>
+      This is an automated system email from Newutkal Finance Limited.
+    </div>
+  </div>
+</body>
+</html>
+  `;
+
+  const textContent = `
+Dear ${data.fullName},
+
+Welcome to Newutkal Finance Limited.
+
+Please find attached your official Membership Certificate (including the Schedule of Membership Benefit Descriptions and Member Guidelines).
+
+Certificate No.: ${certificateNo}
+Membership / Folio No.: ${data.memberId}
+Date of Issue: ${data.issueDate}
+Membership Fee Paid: Rs. ${data.amountFormatted}
+
+Attachment: ${fileName}
+
+Please keep this certificate safely for your records. For address updates, nominee registration, or duplicate certificate requests, contact your Home Branch or email info@newutkalfinance.com quoting your Membership / Folio No.
+
+Regards,
+Newutkal Finance Limited
+  `.trim();
+
+  const fromHeader = fromAddress.includes('<')
+    ? fromAddress
+    : `"Newutkal Finance Limited" <${fromAddress}>`;
+
+  try {
+    const info = await transporter.sendMail({
+      from: fromHeader,
+      to: recipientEmail,
+      subject: emailSubject,
+      text: textContent,
+      html: htmlContent,
+      attachments: [
+        {
+          filename: fileName,
+          content: buffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    console.log(`Membership certificate email sent successfully (${certificateNo}) to: ${recipientEmail}`);
+    return {
+      success: true,
+      messageId: info.messageId,
+      certificateNo,
+    };
+  } catch (error) {
+    console.error(`Membership certificate email failed (${certificateNo}): ${error.message}`);
+    return {
+      success: false,
+      error: error.message,
+      certificateNo,
+    };
+  }
+};
+
 module.exports = {
   sendCredentialsEmail,
+  sendMembershipCertificateEmail,
   sendDistrictAdminWelcomeEmail,
 };
