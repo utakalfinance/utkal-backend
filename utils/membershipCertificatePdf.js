@@ -19,44 +19,44 @@ const BENEFIT_TIERS = [
   {
     tier: '1. Bronze Membership',
     range: 'Rs. 1,000 to Rs. 10,000',
-    fixed: '7.75% p.a.',
+    annualProfit: 'Up to 7.75%',
     bonus: '10% bonus',
-    desc: 'Membership fee Rs. 1,000 to Rs. 10,000 are eligible for annual Fixed benefits at 7.75%, along with a 10% bonus of Annual Dividend.',
+    desc: 'Membership fee Rs. 1,000 to Rs. 10,000 are eligible up to 7.75% of annual profit, along with a 10% bonus of Annual Dividend.',
   },
   {
     tier: '2. Silver Membership',
     range: 'Rs. 11,000 to Rs. 20,000',
-    fixed: '8.00% p.a.',
+    annualProfit: 'Up to 8.00%',
     bonus: '15% bonus',
-    desc: 'Membership fee Rs. 11,000 to Rs. 20,000 are eligible for annual Fixed benefits at 8.00%, along with a 15% bonus of Annual Dividend.',
+    desc: 'Membership fee Rs. 11,000 to Rs. 20,000 are eligible up to 8.00% of annual profit, along with a 15% bonus of Annual Dividend.',
   },
   {
     tier: '3. Gold Membership',
     range: 'Rs. 21,000 to Rs. 30,000',
-    fixed: '8.50% p.a.',
+    annualProfit: 'Up to 8.50%',
     bonus: '20% bonus',
-    desc: 'Membership fee Rs. 21,000 to Rs. 30,000 are eligible for annual Fixed benefits at 8.50%, along with a 20% bonus of Annual Dividend.',
+    desc: 'Membership fee Rs. 21,000 to Rs. 30,000 are eligible up to 8.50% of annual profit, along with a 20% bonus of Annual Dividend.',
   },
   {
     tier: '4. Platinum Membership',
     range: 'Rs. 31,000 to Rs. 40,000',
-    fixed: '9.00% p.a.',
+    annualProfit: 'Up to 9.00%',
     bonus: '25% bonus',
-    desc: 'Membership fee Rs. 31,000 to Rs. 40,000 are eligible for annual Fixed benefits at 9.00%, along with a 25% bonus of Annual Dividend.',
+    desc: 'Membership fee Rs. 31,000 to Rs. 40,000 are eligible up to 9.00% of annual profit, along with a 25% bonus of Annual Dividend.',
   },
   {
     tier: '5. Diamond Membership',
     range: 'Rs. 41,000 to Rs. 50,000',
-    fixed: '10.00% p.a.',
+    annualProfit: 'Up to 10.00%',
     bonus: '30% bonus',
-    desc: 'Membership fee Rs. 41,000 to Rs. 50,000 are eligible for annual Fixed benefits at 10.00%, along with a 30% bonus of Annual Dividend.',
+    desc: 'Membership fee Rs. 41,000 to Rs. 50,000 are eligible up to 10.00% of annual profit, along with a 30% bonus of Annual Dividend.',
   },
 ];
 
 const TERMS = [
   '1. Statutory Governance: Admission and privileges of membership are governed by Section 406 of the Companies Act, 2013, the Nidhi Rules, 2014, and the Memorandum & Articles of Association of Newutkal Finance Limited.',
   '2. KYC & Account Activation: Operation of Savings Accounts, Fixed Deposits, Recurring Deposits, Loan facilities, and NetBanking access is enabled strictly upon successful branch KYC verification in compliance with regulatory norms.',
-  "3. Benefit Tier Applicability: Annual fixed benefit rates and annual dividend bonus percentages correspond to the paid membership fee tier recorded in the Company's Register of Members.",
+  "3. Benefit Tier Applicability: Annual profit eligibility (up to the stated percentage) and annual dividend bonus percentages correspond to the paid membership fee tier recorded in the Company's Register of Members.",
   '4. Non-Transferability: This Membership Certificate is issued exclusively in the name of the Member recorded overleaf and cannot be transferred or pledged except in accordance with the Companies Act, 2013 and applicable nomination rules.',
   '5. Support & Duplicate Issue: For address updates, nominee registration, or duplicate certificate requests, please contact your Home Branch or email info@newutkalfinance.com quoting your Membership / Folio No.',
 ];
@@ -67,6 +67,20 @@ const LOGO_CANDIDATES = [
 ];
 
 const getLogoPath = () => LOGO_CANDIDATES.find((p) => fs.existsSync(p)) || null;
+
+const DIRECTOR_SIGNATURE_CANDIDATES = [
+  path.join(__dirname, '..', 'assets', 'director-signature.png'),
+];
+
+const getDirectorSignaturePath = () =>
+  DIRECTOR_SIGNATURE_CANDIDATES.find((p) => fs.existsSync(p)) || null;
+
+const SECRETARY_SIGNATURE_CANDIDATES = [
+  path.join(__dirname, '..', 'assets', 'secretary-signature.png'),
+];
+
+const getSecretarySignaturePath = () =>
+  SECRETARY_SIGNATURE_CANDIDATES.find((p) => fs.existsSync(p)) || null;
 
 /**
  * Convert an integer into Indian English words (Crore / Lakh / Thousand / Hundred).
@@ -690,16 +704,26 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .stroke(COLORS.LIGHT_BORDER)
         .restore();
 
-      // Authority & Signature lines (kept as blank placeholders per requirement)
+      // Authority & Signature lines (with Director signature image)
       doc
         .font('Helvetica-Oblique')
         .fontSize(10)
         .fillColor(COLORS.INK)
-        .text('Given under the authority of the Company', 48, 616, {
+        .text('Given under the authority of the Company', 48, 590, {
           width: PAGE_WIDTH - 96,
           align: 'center',
           lineBreak: false,
         });
+
+      const directorSigPath = getDirectorSignaturePath();
+      if (directorSigPath) {
+        doc.image(directorSigPath, 96, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
+      }
+
+      const secretarySigPath = getSecretarySignaturePath();
+      if (secretarySigPath) {
+        doc.image(secretarySigPath, 378, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
+      }
 
       doc
         .save()
@@ -807,12 +831,12 @@ const generateMembershipCertificatePdf = (input = {}) => {
           { width: 475, lineBreak: false }
         );
 
-      // Schedule of Membership Benefit Tiers
+      // Membership Criteria, Fees and Benefits
       doc
         .font('Helvetica-Bold')
         .fontSize(11)
         .fillColor(COLORS.INK)
-        .text('Schedule of Membership Benefit Tiers', 48, 154, { lineBreak: false });
+        .text('Membership Criteria, Fees and Benefits', 48, 154, { lineBreak: false });
 
       // Table header
       doc
@@ -824,7 +848,7 @@ const generateMembershipCertificatePdf = (input = {}) => {
       doc.font('Helvetica-Bold').fontSize(7.8).fillColor(COLORS.INK);
       doc.text('Tier', 52, 180, { width: 90, lineBreak: false });
       doc.text('Fee Range', 146, 180, { width: 90, lineBreak: false });
-      doc.text('Fixed Benefit', 240, 180, { width: 56, lineBreak: false });
+      doc.text('Annual Profit', 238, 180, { width: 60, lineBreak: false });
       doc.text('Dividend Bonus', 300, 180, { width: 62, lineBreak: false });
       doc.text('Membership Benefit Description', 364, 180, { width: 179, lineBreak: false });
 
@@ -853,9 +877,9 @@ const generateMembershipCertificatePdf = (input = {}) => {
 
         doc
           .font('Helvetica-Bold')
-          .fontSize(8.4)
+          .fontSize(8.0)
           .fillColor(COLORS.INK)
-          .text(row.fixed, 240, rowY + 14, { width: 56, lineBreak: false })
+          .text(row.annualProfit, 238, rowY + 14, { width: 60, lineBreak: false })
           .text(row.bonus, 300, rowY + 14, { width: 60, lineBreak: false });
 
         doc
