@@ -38,13 +38,29 @@ const defaultOrigins = [
   'http://127.0.0.1:5173',
   'http://127.0.0.1:3000',
   'https://utkalfinance.netlify.app',
+  'https://newutkalfinance.com',
+  'https://www.newutkalfinance.com',
 ];
 
 const customOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim().replace(/\/+$/, ''))
   : [];
 
-const ALLOWED_ORIGINS = Array.from(new Set([...defaultOrigins, FRONTEND_URL, ...customOrigins].filter(Boolean)));
+const expandedOrigins = [];
+for (const origin of [...defaultOrigins, FRONTEND_URL, ...customOrigins].filter(Boolean)) {
+  const clean = origin.replace(/\/+$/, '');
+  expandedOrigins.push(clean);
+  if (clean.startsWith('https://www.')) {
+    expandedOrigins.push(clean.replace('https://www.', 'https://'));
+  } else if (clean.startsWith('https://') && !clean.includes('localhost')) {
+    const host = clean.slice('https://'.length).split('/')[0];
+    if (host.split('.').length === 2) {
+      expandedOrigins.push(clean.replace('https://', 'https://www.'));
+    }
+  }
+}
+
+const ALLOWED_ORIGINS = Array.from(new Set(expandedOrigins));
 
 // Email / SMTP Configuration
 const EMAIL_HOST = process.env.EMAIL_HOST || 'smtp.gmail.com';

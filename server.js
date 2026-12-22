@@ -8,19 +8,22 @@ const connectDB = require('./config/db');
 const app = express();
 
 // CORS Configuration
-app.use(
-  cors({
-    origin: function (origin, callback) {
-      if (!origin) return callback(null, true);
-      const cleanOrigin = origin.replace(/\/+$/, '');
-      if (env.ALLOWED_ORIGINS.includes(cleanOrigin) || !env.IS_PROD) {
-        return callback(null, true);
-      }
-      return callback(new Error(`CORS policy violation: origin ${origin} is not allowed`));
-    },
-    credentials: true,
-  })
-);
+const corsOptions = {
+  origin: function (origin, callback) {
+    if (!origin) return callback(null, true);
+    const cleanOrigin = origin.replace(/\/+$/, '');
+    if (env.ALLOWED_ORIGINS.includes(cleanOrigin) || !env.IS_PROD) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS policy violation: origin ${origin} is not allowed`));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Request Body Parsing Middleware (Allow higher limits for KYC base64 images and documents)
 app.use(express.json({ limit: '50mb' }));
