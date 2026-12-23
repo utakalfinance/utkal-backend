@@ -385,6 +385,40 @@ const drawFooter = (doc) => {
     });
 };
 
+const resolveShareDetails = (application = {}, member = {}) => {
+  const numCandidates = [
+    application.membershipDetails?.numberOfShares,
+    member.numberOfShares,
+    member.membershipDetails?.numberOfShares,
+    application.numberOfShares,
+  ];
+  let numberOfShares = 10;
+  for (const val of numCandidates) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) {
+      numberOfShares = n;
+      break;
+    }
+  }
+
+  const valCandidates = [
+    application.membershipDetails?.shareValue,
+    member.shareValue,
+    member.membershipDetails?.shareValue,
+    application.shareValue,
+  ];
+  let shareValue = 10;
+  for (const val of valCandidates) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) {
+      shareValue = n;
+      break;
+    }
+  }
+
+  return { numberOfShares, shareValue };
+};
+
 /**
  * Normalize raw MongoDB application/member records into certificate template fields.
  */
@@ -402,6 +436,7 @@ const extractCertificateData = ({ application = {}, member = {}, memberId, name,
   );
 
   const amountPaid = resolveAmountPaid(application, member);
+  const { numberOfShares, shareValue } = resolveShareDetails(application, member);
 
   return {
     certificateNo,
@@ -411,6 +446,8 @@ const extractCertificateData = ({ application = {}, member = {}, memberId, name,
     fatherOrSpouse,
     address: buildFullAddress(application, member),
     kycRef: buildKycRef(application, member),
+    numberOfShares,
+    shareValue,
     amountPaid,
     amountFormatted: formatCurrency(amountPaid),
     amountInWords: amountToWords(amountPaid),
@@ -511,9 +548,9 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .stroke(COLORS.GOLD)
         .restore();
 
-      const certTitle = 'MEMBERSHIP CERTIFICATE';
-      doc.font('Helvetica-Bold').fontSize(19.5);
-      const titleWidth = doc.widthOfString(certTitle, { characterSpacing: 0.8 });
+      const certTitle = 'MEMBERSHIP & SHARE CERTIFICATE';
+      doc.font('Helvetica-Bold').fontSize(18.5);
+      const titleWidth = doc.widthOfString(certTitle, { characterSpacing: 0.7 });
       const titleUnderlineStart = (PAGE_WIDTH - titleWidth) / 2;
 
       doc
@@ -521,7 +558,7 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .text(certTitle, 48, 216, {
           width: PAGE_WIDTH - 96,
           align: 'center',
-          characterSpacing: 0.8,
+          characterSpacing: 0.7,
           lineBreak: false,
         });
 
@@ -538,7 +575,7 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .fontSize(9.5)
         .fillColor(COLORS.SLATE)
         .text(
-          'A Company Registered 2013 & 2014 rules respectively, working on the lines of Nidhi Company.',
+          'Incorporated Under The Companies Act 2013.',
           48,
           248,
           { width: PAGE_WIDTH - 96, align: 'center', lineBreak: false }
@@ -566,17 +603,19 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .fontSize(9.8)
         .text(data.issueDate, rightColX + doc.widthOfString(dateLabel), metaY1, { lineBreak: false });
 
+      doc.font('Helvetica').fontSize(9.8).fillColor(COLORS.INK);
+      const folioLabel = 'Membership / Folio No.:  ';
+      doc.text(folioLabel, leftColX, metaY2, { lineBreak: false });
       doc
-        .font('Helvetica')
+        .font('Helvetica-Bold')
         .fontSize(9.8)
-        .fillColor(COLORS.INK)
-        .text(`Membership / Folio No.: [  ${data.memberId}  ]`, leftColX, metaY2, { lineBreak: false });
+        .text(data.memberId, leftColX + doc.widthOfString(folioLabel), metaY2, { lineBreak: false });
 
       doc
         .font('Helvetica')
         .fontSize(9.8)
         .fillColor(COLORS.INK)
-        .text('Distinctive Nos.: [ _________ ] to [ _________ ]', rightColX, metaY2, { lineBreak: false });
+        .text('Distinctive Nos.:  _________  to  _________', rightColX, metaY2, { lineBreak: false });
 
       // Member details
       const contentWidth = 524 - leftColX;
@@ -652,20 +691,48 @@ const generateMembershipCertificatePdf = (input = {}) => {
 
       cursorY += Math.max(24, kycHeight + 12);
 
-      // Admission statement
-      doc
-        .font('Helvetica')
-        .fontSize(10)
-        .fillColor(COLORS.INK)
-        .text(
-          'is admitted as a Member of the Company under the Companies Act, 2013 and applicable Nidhi Rules, 2014.',
-          leftColX,
-          cursorY,
-          { width: contentWidth, lineGap: 2 }
-        );
+      // Helper to render mixed-style centered inline text without PDFKit continued+align overlap
+      const drawCenteredRuns = (runs, y, fontSize) => {
+        const measured = runs.map((r) => {
+          doc.font(r.font || 'Helvetica').fontSize(fontSize);
+          return { ...r, width: doc.widthOfString(r.text) };
+        });
+        const totalWidth = measured.reduce((sum, r) => sum + r.width, 0);
+        let x = (PAGE_WIDTH - totalWidth) / 2;
+        measured.forEach((r) => {
+          doc
+            .font(r.font || 'Helvetica')
+            .fontSize(fontSize)
+            .fillColor(r.color || COLORS.INK)
+            .text(r.text, x, y, { lineBreak: false });
+          x += r.width;
+        });
+      };
 
-      // Membership fees block
-      const feesTopY = Math.max(446.28, cursorY + 34);
+      // Admission & Equity Shares statement (clean bold values, zero square brackets)
+      drawCenteredRuns(
+        [
+          { text: 'is the registered holder of ' },
+          { text: `${data.numberOfShares}`, font: 'Helvetica-Bold', color: COLORS.NAVY },
+          { text: ' Equity Shares of ' },
+          { text: `Rs. ${data.shareValue}`, font: 'Helvetica-Bold', color: COLORS.NAVY },
+          { text: ' each, fully paid up, and is admitted as a' },
+        ],
+        cursorY,
+        10.2
+      );
+      drawCenteredRuns(
+        [
+          { text: 'Member of ' },
+          { text: 'NEWUTKAL FINANCE LIMITED', font: 'Helvetica-Bold', color: COLORS.NAVY },
+          { text: ' under the Companies Act, 2013.' },
+        ],
+        cursorY + 15.5,
+        10.2
+      );
+
+      // Total Amount Paid block
+      const feesTopY = Math.max(460, cursorY + 50);
       doc
         .save()
         .moveTo(88, feesTopY)
@@ -674,28 +741,26 @@ const generateMembershipCertificatePdf = (input = {}) => {
         .stroke(COLORS.LIGHT_BORDER)
         .restore();
 
-      doc
-        .font('Helvetica-Bold')
-        .fontSize(10)
-        .fillColor(COLORS.NAVY)
-        .text('Membership fees', 48, feesTopY + 11.7, {
-          width: PAGE_WIDTH - 96,
-          align: 'center',
-          lineBreak: false,
-        });
+      const amountRuns = [
+        { text: 'Total Amount Paid: ' },
+        { text: `Rs. ${data.amountFormatted}`, font: 'Helvetica-Bold', color: COLORS.NAVY },
+        { text: '  (in words: ' },
+        { text: data.amountInWords, font: 'Helvetica-Bold', color: COLORS.INK },
+        { text: ')' },
+      ];
+      // Shrink slightly only if amountInWords is unusually long so it always fits inside borders
+      let amountFontSize = 10.2;
+      const measureTotal = (fsz) =>
+        amountRuns.reduce((sum, r) => {
+          doc.font(r.font || 'Helvetica').fontSize(fsz);
+          return sum + doc.widthOfString(r.text);
+        }, 0);
+      while (amountFontSize > 7.8 && measureTotal(amountFontSize) > 460) {
+        amountFontSize -= 0.4;
+      }
+      drawCenteredRuns(amountRuns, feesTopY + 14.5, amountFontSize);
 
-      doc
-        .font('Helvetica')
-        .fontSize(9.8)
-        .fillColor(COLORS.INK)
-        .text(
-          `TOTAL AMOUNT PAID in [ Rs. ${data.amountFormatted} ]   In Words: [ ${data.amountInWords} ]`,
-          48,
-          feesTopY + 27.6,
-          { width: PAGE_WIDTH - 96, align: 'center' }
-        );
-
-      const feesBottomY = feesTopY + 51.3;
+      const feesBottomY = feesTopY + 42;
       doc
         .save()
         .moveTo(88, feesBottomY)
@@ -715,14 +780,14 @@ const generateMembershipCertificatePdf = (input = {}) => {
           lineBreak: false,
         });
 
+      // Swapped per user confirmation: secretary-signature.png on left (Director), director-signature.png on right (Director / Company Secretary)
       const directorSigPath = getDirectorSignaturePath();
-      if (directorSigPath) {
-        doc.image(directorSigPath, 96, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
-      }
-
       const secretarySigPath = getSecretarySignaturePath();
       if (secretarySigPath) {
-        doc.image(secretarySigPath, 378, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
+        doc.image(secretarySigPath, 96, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
+      }
+      if (directorSigPath) {
+        doc.image(directorSigPath, 378, 608, { fit: [120, 48], align: 'center', valign: 'bottom' });
       }
 
       doc
@@ -737,22 +802,17 @@ const generateMembershipCertificatePdf = (input = {}) => {
 
       doc
         .font('Helvetica-Bold')
-        .fontSize(9.2)
+        .fontSize(9.4)
         .fillColor(COLORS.NAVY)
-        .text('DIRECTOR', 74, 663, { width: 164, align: 'center', lineBreak: false })
-        .text('DIRECTOR / COMPANY SECRETARY', 350, 663, { width: 176, align: 'center', lineBreak: false });
+        .text('Director (DIN: ___________)', 74, 663, { width: 164, align: 'center', lineBreak: false })
+        .text('Director / Company Secretary', 350, 663, { width: 176, align: 'center', lineBreak: false });
 
       doc
         .font('Helvetica')
         .fontSize(9.2)
         .fillColor(COLORS.INK)
-        .text('Name: [ ______________ ]', 74, 678, { lineBreak: false })
-        .text('Name: [ _________ ]  DIN: [ ________ ]', 346, 678, { lineBreak: false })
-        .text('DIN / Membership No.: [ _______________ ]', 48, 702, {
-          width: PAGE_WIDTH - 96,
-          align: 'center',
-          lineBreak: false,
-        });
+        .text('Name: _________________', 74, 681, { width: 164, align: 'center', lineBreak: false })
+        .text('Name: _________________', 350, 681, { width: 176, align: 'center', lineBreak: false });
 
       drawFooter(doc);
 
